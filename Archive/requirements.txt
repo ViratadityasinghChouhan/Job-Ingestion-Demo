@@ -1,0 +1,10 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+feedparser==6.0.11
+pydantic==2.10.4
+# Decoders for the Accept-Encoding values our realistic headers advertise.
+# Without these, httpx passes brotli/zstd bodies through undecoded (Remotive
+# serves `Content-Encoding: br`) and JSON parsing fails.
+brotli==1.1.0
+zstandard==0.23.0

@@ -1,0 +1,18 @@
+# One-click deploy blueprint for Render (free tier). Docker-based, so the same
+# image runs anywhere. On Render: New + > Blueprint > point at this repo.
+services:
+  - type: web
+    name: job-ingest-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: INGEST_INTERVAL_SECONDS
+        value: "900"
+      - key: ENABLED_SOURCES
+        value: "remotive,arbeitnow,weworkremotely"
+    disk:
+      name: jobdata
+      mountPath: /app/data
+      sizeGB: 1

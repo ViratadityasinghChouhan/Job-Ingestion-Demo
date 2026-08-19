@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Job Ingestion Demo</title>
+<style>
+  :root {
+    --bg: #0f1220; --panel: #171a2e; --panel2: #1e2240; --text: #e7e9f4;
+    --muted: #9aa0c0; --accent: #6c7bff; --ok: #37d67a; --warn: #ffb020; --err: #ff5c72;
+    --border: #2a2f52;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); }
+  header { padding: 20px 28px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 22px 28px 60px; }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  input, select, button { font: inherit; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; }
+  input { min-width: 240px; flex: 1; }
+  button { cursor: pointer; background: var(--accent); border-color: var(--accent);
+    color: white; font-weight: 600; }
+  button.secondary { background: var(--panel2); border-color: var(--border); color: var(--text); }
+  button:disabled { opacity: .55; cursor: default; }
+  .health { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px; margin-bottom: 22px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+  .card .val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .breakers { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+  .pill { font-size: 12px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--panel2); display: inline-flex; gap: 7px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot.closed { background: var(--ok); } .dot.open { background: var(--err); }
+  .dot.half_open { background: var(--warn); }
+  .jobs { display: grid; gap: 12px; }
+  .job { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .job h3 { margin: 0 0 5px; font-size: 15.5px; }
+  .job a { color: var(--text); text-decoration: none; }
+  .job a:hover { color: var(--accent); }
+  .meta { color: var(--muted); font-size: 13px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: var(--panel2);
+    border: 1px solid var(--border); color: var(--muted); }
+  .desc { color: var(--muted); font-size: 13px; margin-top: 9px; line-height: 1.5;
+    max-height: 44px; overflow: hidden; }
+  .empty { color: var(--muted); text-align: center; padding: 40px; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛰️ Job Ingestion Demo</h1>
+  <span class="sub">Resilient pull from public job-board APIs · low-risk sources only</span>
+</header>
+<div class="wrap">
+  <div class="health" id="health"></div>
+  <div class="breakers" id="breakers"></div>
+
+  <div class="controls">
+    <input id="q" placeholder="Search title, company, description…" />
+    <select id="source"><option value="">All sources</option></select>
+    <select id="remote">
+      <option value="">Any location</option>
+      <option value="true">Remote only</option>
+    </select>
+    <button id="search">Search</button>
+    <button id="ingest" class="secondary">Run ingestion now</button>
+  </div>
+
+  <div class="jobs" id="jobs"></div>
+</div>
+<footer>Demo pulls only from ToS-permitted public feeds (Remotive · Arbeitnow · We Work Remotely). See DESIGN.md.</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+async function loadHealth() {
+  try {
+    const h = await (await fetch('/api/health')).json();
+    $('health').innerHTML = `
+      <div class="card"><div class="label">Stored listings</div><div class="val">${h.stored_total}</div></div>
+      <div class="card"><div class="label">Sources OK</div><div class="val">${h.last_run?.ok_sources ?? '—'}/${h.last_run?.total_sources ?? '—'}</div></div>
+      <div class="card"><div class="label">Last run wrote</div><div class="val">${h.last_run?.written ? (h.last_run.written.new + '+' + h.last_run.written.updated) : '—'}</div></div>
+      <div class="card"><div class="label">Proxy rotation</div><div class="val">${h.proxy_configured ? 'on' : 'off'}</div></div>`;
+    const breakers = h.breakers || {};
+    $('breakers').innerHTML = Object.entries(breakers).map(([name, b]) =>
+      `<span class="pill"><span class="dot ${b.state}"></span>${name}: ${b.state}${b.cooldown_remaining ? ' ('+b.cooldown_remaining+'s)' : ''}</span>`
+    ).join('');
+    const sel = $('source');
+    if (sel.options.length <= 1 && h.by_source) {
+      Object.keys(h.by_source).forEach(s => {
+        const o = document.createElement('option'); o.value = s; o.textContent = s; sel.appendChild(o);
+      });
+    }
+  } catch (e) { /* health is best-effort in the UI too */ }
+}
+
+async function loadJobs() {
+  const p = new URLSearchParams();
+  if ($('q').value) p.set('q', $('q').value);
+  if ($('source').value) p.set('source', $('source').value);
+  if ($('remote').value) p.set('remote', $('remote').value);
+  p.set('limit', '60');
+  const data = await (await fetch('/api/jobs?' + p)).json();
+  if (!data.jobs.length) { $('jobs').innerHTML = `<div class="empty">No listings yet. Click “Run ingestion now”.</div>`; return; }
+  $('jobs').innerHTML = data.jobs.map(j => `
+    <div class="job">
+      <h3><a href="${j.url || '#'}" target="_blank" rel="noopener">${esc(j.title)}</a></h3>
+      <div class="meta">
+        <span>${esc(j.company) || 'Unknown company'}</span>
+        <span>${esc(j.location) || (j.remote ? 'Remote' : '')}</span>
+        <span class="badge">${esc(j.source)}</span>
+        ${j.category ? `<span class="badge">${esc(j.category)}</span>` : ''}
+      </div>
+      ${j.description ? `<div class="desc">${esc(j.description)}</div>` : ''}
+    </div>`).join('');
+}
+
+function esc(s){ return (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+$('search').onclick = loadJobs;
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') loadJobs(); });
+$('source').onchange = loadJobs;
+$('remote').onchange = loadJobs;
+$('ingest').onclick = async () => {
+  const btn = $('ingest'); btn.disabled = true; btn.textContent = 'Ingesting…';
+  try { await fetch('/api/ingest', {method:'POST'}); } finally {
+    btn.disabled = false; btn.textContent = 'Run ingestion now';
+    await loadHealth(); await loadJobs();
+  }
+};
+
+loadHealth(); loadJobs();
+setInterval(loadHealth, 15000);
+</script>
+</body>
+</html>
